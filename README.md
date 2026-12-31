@@ -4,6 +4,8 @@
 
 本仓库包含 Fabric 实现、资源转换工具、构建脚本和测试代码。上游源码与素材、成品 JAR、游戏存档、历史测试快照和依赖缓存不随仓库提供。
 
+[下载 1.0.0 构建工具包](https://github.com/ShiYuemtf/ImmersiveEngineering-Fabric-26.3/releases/tag/v1.0.0)。这是供本地构建的 ZIP，不能直接放入 `mods`。请先阅读下方构建步骤和[上游许可](https://github.com/BluSunrize/ImmersiveEngineering/blob/75a27f03e4243544243567e8d5c38d336f4f10f4/LICENSE)。
+
 ## 玩法和存档
 
 已实现电网、传送带、流体管道、矿脉及 19 种多方块结构。枪械、载具、部分设备和其他模组的接口尚未完整移植。具体玩法、配置和升级步骤见[移植说明](移植说明.md)。
@@ -21,11 +23,16 @@ git clone https://github.com/ShiYuemtf/ImmersiveEngineering-Fabric-26.3.git upst
 Set-Location upstream/fabric-26.3
 ```
 
-`gradle-e.ps1` 使用本机 JDK 25（默认 `C:\Program Files\Java\latest\jdk-25`）和 PATH 中的 Python 3.11。脚本从 `upstream` 的同级目录读取 `.tools\gradle-9.9.3` 和 `.gradle-home`，并把临时文件放在 E 盘。脚本默认离线运行，新环境需要预先准备 Gradle、Loom、Minecraft 26.3 和 Fabric 依赖缓存，具体版本见 [gradle.properties](gradle.properties)。
+使用 Release 工具包时，执行前两条命令后，把 ZIP 中的 `fabric-26.3` 目录解压到 `upstream` 下，跳过第二个 `git clone`，再执行 `Set-Location`。工具包只包含生产构建所需的移植源码、工具和说明；运行下方开发测试需要完整仓库。
+
+准备 JDK 25（设置 `JAVA_HOME`，或使用默认路径 `C:\Program Files\Java\latest\jdk-25`）、PATH 中的 Python 3.11 和 [Gradle 9.9.3](https://gradle.org/releases/)。将 Gradle 解压到与 `upstream` 同级的 `.tools\gradle-9.9.3`，例如 `E:\IE\.tools\gradle-9.9.3\bin\gradle.bat`。建议工作目录不含空格。依赖缓存 `.gradle-home` 和临时目录 `.tmp` 也会放在该 E 盘工作目录。
 
 ```powershell
-.\gradle-e.ps1 build classpathFile
-python -B tools/package_local.py
+# 新环境：允许 Gradle 联网获取缺少的依赖
+.\gradle-e.ps1 -Online -PackageLocal
+
+# 已有完整缓存时，仅需运行这条离线命令
+.\gradle-e.ps1 -PackageLocal
 ```
 
 校验后的本地安装文件位于 `dist/mods/`，校验值写入 `dist/SHA256SUMS.txt`。
