@@ -1,0 +1,22 @@
+# Local Gradle outputs, packaged mods, development instances and test saves
+/.gradle/
+/build/
+/dist/
+/run/
+/logs/
+/saves/
+/crash-reports/
+*.jar
+*.log
+__pycache__/
+*.py[cod]
+
+# Per-machine configuration
+/.idea/
+/.vscode/
+*.iml
+/.env
+/.env.*
+/local.properties
+*.jks
+*.keystore

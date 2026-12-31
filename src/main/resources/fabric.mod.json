@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "immersiveengineering",
+  "version": "${version}",
+  "name": "Immersive Engineering (Fabric 26.3)",
+  "description": "Unofficial local Fabric port of Immersive Engineering.",
+  "authors": ["BluSunrize", "malte0811", "Immersive Engineering contributors"],
+  "license": "LicenseRef-Blu-Common-Sense",
+  "icon": "logo.png",
+  "environment": "*",
+  "entrypoints": {
+    "client": ["blusunrize.immersiveengineering.fabric.WireRenderer"],
+    "main": ["blusunrize.immersiveengineering.fabric.ImmersiveEngineering"]
+  },
+  "depends": {
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabricloader": ">=0.20.1",
+    "fabric-api": ">=0.167.0"
+  }
+}

@@ -1,0 +1,95 @@
+plugins {
+    id 'java'
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+version = project.mod_version
+base {
+    archivesName = "${rootProject.name}-${minecraft_version}"
+}
+def soak = providers.gradleProperty('soak').orNull
+def live = providers.gradleProperty('live').orNull
+group = 'blusunrize.immersiveengineering'
+
+repositories {
+    mavenCentral()
+}
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+}
+java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+compileJava {
+    source fileTree('../src/api/java') { include 'blusunrize/immersiveengineering/api/EnumMetals.java' }
+}
+def converted = layout.buildDirectory.dir('converted')
+tasks.register('convertResources', Exec) {
+    inputs.files(fileTree('../src/generated/resources'),fileTree('../src/main/resources'),'tools/convert.py','tools/obj.py')
+    inputs.file('../src/main/java/blusunrize/immersiveengineering/common/config/IEServerConfig.java')
+    inputs.file("../../.gradle-home/caches/fabric-loom/${minecraft_version}/minecraft-client.jar")
+    outputs.dir(converted)
+    commandLine 'python', '-B', 'tools/convert.py', converted.get().asFile
+}
+processResources {
+    inputs.property 'modVersion', project.version
+    inputs.property 'gameTests', project.hasProperty('gameTests')
+    inputs.property 'smoke', project.hasProperty('smoke')
+    inputs.property 'soak', soak ?: ''
+    inputs.property 'live', live ?: ''
+    from(tasks.named('convertResources'))
+    from('../src/main/resources') {
+        include 'assets/immersiveengineering/textures/**', 'assets/immersiveengineering/sounds/**', 'assets/immersiveengineering/sounds.json', 'logo.png'
+        exclude 'assets/immersiveengineering/textures/block/connector/redstone_switchboard.png'
+    }
+    filesMatching('fabric.mod.json') {
+        expand version: project.version
+        filter { line ->
+            if (line.contains('"main": [')) {
+                if (project.hasProperty('gameTests'))
+                    return line + ', "fabric-gametest":["blusunrize.immersiveengineering.fabric.EngineeringTests"]'
+                if (project.hasProperty('smoke'))
+                    return line + ', "fabric-client-gametest":["blusunrize.immersiveengineering.fabric.ClientSmoke"]'
+                if (soak)
+                    return line + ', "fabric-client-gametest":["blusunrize.immersiveengineering.fabric.SaveCycles"]'
+                if (live)
+                    return line + ', "fabric-client-gametest":["blusunrize.immersiveengineering.fabric.LiveCycles"]'
+            }
+            line
+        }
+    }
+}
+if (project.hasProperty('smoke') || soak || live) {
+    sourceSets.main.java.srcDir live ? 'src/live/java' : soak ? 'src/soak/java' : 'src/smoke/java'
+    loom.runs.client {
+        runDir live ? 'build/test-live' : soak ? 'build/test-save' : 'build/test-client'
+        if (soak) vmArg "-Die.soak=${soak}"
+        if (live) vmArg "-Die.live=${live}"
+        vmArg '-Dfabric.client.gametest'
+        vmArg '-Dfabric.client.gametest.modid=immersiveengineering'
+        vmArg "-Dfabric.client.gametest.testModResourcesPath=${file('src/smoke/resources')}"
+    }
+}
+if (project.hasProperty('gameTests')) {
+    sourceSets.main.java.srcDir 'src/gametest/java'
+    loom.runs.server {
+        vmArg '-Dfabric-api.gametest'
+        if (project.hasProperty('endurance')) vmArg '-Die.endurance=true'
+        vmArg '-Dfabric-api.gametest.report-file=reports/gametests.xml'
+        runDir 'build/test-server'
+    }
+}
+jar {
+    from(files('../LICENSE','../README.md')) { into 'META-INF/immersiveengineering' }
+    if (project.hasProperty('smoke') || project.hasProperty('gameTests') || soak || live) archiveClassifier = 'tests'
+}
+tasks.register('classpathFile') {
+    doLast {
+        file('build').mkdirs()
+        file('build/cp.txt').setText(sourceSets.main.compileClasspath.asPath, 'UTF-8')
+    }
+}
