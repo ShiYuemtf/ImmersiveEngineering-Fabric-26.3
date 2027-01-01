@@ -29,18 +29,19 @@ with ZipFile(mod) as jar:
     for entries in meta['entrypoints'].values():
         for entry in entries:
             assert entry.replace('.','/')+'.class' in jar.NameToInfo
-    assert not any(test in n for n in jar.namelist() for test in ('EngineeringTests','ClientSmoke','SaveCycles','LiveCycles','FactoryBenchmark','EntityFootprint'))
+    assert not any(test in n for n in jar.namelist() for test in ('EngineeringTests','ClientSmoke','SaveCycles','LiveCycles','FactoryBenchmark','EntityFootprint','AnimationProbe'))
     assert 'META-INF/immersiveengineering/LICENSE' in jar.NameToInfo
     registry = json.loads(jar.read('ie/registry.json'))
     for block in [*registry['blocks'],'multiblock_part']:
         assert f'assets/immersiveengineering/blockstates/{block}.json' in jar.NameToInfo
     for item in registry['items']:
         assert f'assets/immersiveengineering/items/{item}.json' in jar.NameToInfo
-    for machine in registry['machines']:
+    for machine in [*registry['machines'],'windmill','watermill','cloche']:
         mesh = json.loads(jar.read(f'ie/mesh/{machine}.json'))
         for g in mesh['groups']:
             file = g['texture'].replace(':','/textures/')
             assert 'assets/'+file+'.png' in jar.NameToInfo, file
+    assert 'assets/immersiveengineering/textures/block/conveyor/off.png' in jar.NameToInfo
     counts = {prefix:sum(n.startswith(prefix) and n.endswith('.json') for n in jar.namelist())
               for prefix in ['data/immersiveengineering/recipe/','data/immersiveengineering/advancement/recipes/',
                              'assets/immersiveengineering/blockstates/','assets/immersiveengineering/items/']}

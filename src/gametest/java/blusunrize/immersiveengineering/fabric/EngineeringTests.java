@@ -263,15 +263,52 @@ public class EngineeringTests {
         l.setBlockAndUpdate(q.below(),Blocks.REDSTONE_BLOCK.defaultBlockState());
         var up=beltDrop(h,p,"conveyor_vertical",new ItemStack(Items.DIAMOND,17));
         var stop=beltDrop(h,q,"conveyor_redstone",new ItemStack(Items.EMERALD,7));
+        h.assertTrue(l.getBlockState(q).getValue(BlockStateProperties.POWERED),"initially locked belt texture");
         h.runAfterDelay(30,()->{
             h.assertTrue(!stop.isRemoved() && stop.blockPosition().equals(q) && end.isEmpty(),"redstone hold");
             l.removeBlock(q.below(),false);
+            h.assertTrue(!l.getBlockState(q).getValue(BlockStateProperties.POWERED),"belt texture did not restart");
         });
         h.runAfterDelay(60,()->{
             h.assertTrue(up.isRemoved() && high.countItem(Items.DIAMOND)==17,"lift missed upper crate "+up.position());
             h.assertTrue(stop.isRemoved() && end.countItem(Items.EMERALD)==7,"redstone restart");
             h.succeed();
         });
+    }
+    @GameTest
+    public void animationSaveAndResume(GameTestHelper h) {
+        var p=h.absolutePos(new BlockPos(2,2,2));
+        var l=h.getLevel();
+        var m=place(h,p,"cloche");
+        m.energy=5120;
+        m.setItem(0,new ItemStack(Items.WHEAT_SEEDS));
+        m.setItem(10,new ItemStack(Items.DIRT));
+        m.receive("minecraft:water",250);
+        for(int i=0;i<37;i++) m.tick();
+        m.energy=0;
+        m.tick();
+        int frozen=m.motion.ticks;
+        for(int i=0;i<15;i++) m.tick();
+        h.assertTrue(frozen==37 && m.motion.ticks==frozen && m.progress==37,"unpowered machine advanced");
+        var packet=m.getUpdateTag(l.registryAccess());
+        h.assertTrue(!packet.contains("Items") && !packet.contains("energy") &&
+                packet.getIntOr("motionProgress",-1)==37 && packet.getStringOr("motionCrop","").equals("minecraft:wheat"),
+                "client must receive crop progress without the inventory");
+        var saved=m.saveWithFullMetadata(l.registryAccess());
+        for (boolean legacy:new boolean[]{false,true}) {
+            if (legacy) {
+                saved.remove("motionTicks");
+                saved.remove("motionCrop");
+            }
+            var restored=(MachineEntity)BlockEntity.loadStatic(p,m.getBlockState(),saved,l.registryAccess());
+            restored.setLevel(l);
+            h.assertTrue(restored.progress==37 && restored.motion.ticks==37,"lost paused clock, legacy="+legacy);
+            restored.energy=5000;
+            restored.tick();
+            h.assertTrue(restored.progress==38 && restored.motion.ticks==38 && restored.motion.crop.equals("minecraft:wheat")
+                    && restored.getItem(0).is(Items.WHEAT_SEEDS),"lost resumed crop, legacy="+legacy);
+        }
+        h.succeed();
     }
     @GameTest
     public void stableSettings(GameTestHelper h) {
@@ -654,7 +691,18 @@ public class EngineeringTests {
         var level=h.getLevel();
         int tested=0, ticks=0, reloads=0;
         long spent=0;
-        for (var r : Processing.RECIPES) {
+        var recipes = new java.util.ArrayList<>(List.of(Processing.RECIPES));
+        boolean farmers = Boolean.getBoolean("ie.testFarmersDelight");
+        if (farmers) {
+            var counts = java.util.Map.of("cloche",4,"crusher",8,"metal_press",1,"fermenter",1,"squeezer",2);
+            counts.forEach((machine,expected) -> {
+                var extra = MachineRecipe.recipes(machine,level).stream()
+                        .filter(r -> r.key().startsWith("farmersdelight:integration/immersiveengineering/")).toList();
+                h.assertTrue(extra.size()==expected,machine+" expected "+expected+" integrations, got "+extra.size());
+                recipes.addAll(extra);
+            });
+        }
+        for (var r : recipes) {
             var m = new MachineEntity(h.absolutePos(new BlockPos(2,2,2)),BLOCKS.get(r.machine()).defaultBlockState());
             m.setLevel(level);
             int slot=0;
@@ -686,6 +734,7 @@ public class EngineeringTests {
                     m=(MachineEntity)BlockEntity.loadStatic(m.getBlockPos(),m.getBlockState(),saved,level.registryAccess());
                     m.setLevel(level);
                     h.assertTrue(m.progress==step && m.recipe==r.index(),r.key()+" resume step "+step);
+                    if (r.index()<0) h.assertTrue(r.key().equals(m.externalRecipe),r.key()+" lost data-pack identity");
                     reloads++;
                 }
                 m.energy=MachineEntity.ENERGY_CAPACITY;
@@ -706,10 +755,36 @@ public class EngineeringTests {
                 h.assertTrue(java.util.Arrays.stream(m.outputs()).anyMatch(s -> s.getItem()==product.getItem()
                         && s.getCount()>=product.getCount()),r.key()+" missing "+result.id());
             }
+            if (r.index()<0) checkFarmersOutput(h,m,r,used);
             tested++;
         }
         System.out.println("IE tested machine recipes: "+tested+" ticks="+ticks+" reloads="+reloads+" IF="+spent);
         h.succeed();
+    }
+    private static void checkFarmersOutput(GameTestHelper h, MachineEntity m, Processing r, long used) {
+        String key=r.key();
+        h.assertTrue(key.equals(m.externalRecipe),key+" selected a different recipe");
+        String path=key.substring(key.lastIndexOf('/')+1);
+        if (r.machine().equals("cloche")) {
+            String product=path.equals("rice") ? "rice_panicle" : path;
+            h.assertTrue(m.getItem(18).typeHolder().is(net.minecraft.resources.Identifier.parse("farmersdelight:"+product))
+                    && m.getItem(18).getCount()==2 && !m.getItem(0).isEmpty() && m.getItem(10).is(Items.DIRT)
+                    && used==(path.equals("rice") ? 8000 : 6400),key+" harvest, seed, soil or IF");
+        } else if (r.machine().equals("metal_press")) {
+            h.assertTrue(m.getItem(18).getCount()==4 && m.getItem(10).getItem()==item("mold_unpacking")
+                    && used==3200,key+" four slices, reusable mold");
+        } else if (r.machine().equals("crusher")) {
+            h.assertTrue(used==3200,key+" crusher IF");
+            if (path.equals("rice_panicle")) h.assertTrue(m.getItem(19).typeHolder().is(
+                    net.minecraft.resources.Identifier.parse("farmersdelight:straw")),key+" missing straw");
+            if (path.equals("wild_onions")) h.assertTrue(r.results().length==3 && r.results()[1].chance()==.2f
+                    && r.results()[1].count()==3 && r.results()[2].chance()==.1f,key+" secondary chances");
+        } else {
+            String expected=path.equals("tomato") ? "ethanol" : "plantoil";
+            h.assertTrue(m.fluid.equals(MODID+":"+expected) && m.amount==(path.equals("tomato_seeds") ? 60 : 80)
+                    && used==6400,key+" wrong fluid");
+        }
+        System.out.println("IE integration PASS "+key+" IF="+used+" mB="+m.amount+" output="+m.getItem(18));
     }
     @GameTest
     public void fluidTailsAndBuckets(GameTestHelper h) {

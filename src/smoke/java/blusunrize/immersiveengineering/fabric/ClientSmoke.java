@@ -21,6 +21,20 @@ public final class ClientSmoke implements FabricClientGameTest {
         try (var world = context.worldBuilder().create()) {
             var conn = world.getConnection();
             conn.waitForChunksDownload();
+            if (Boolean.getBoolean("ie.testFarmersDelight")) {
+                conn.waitForClientboundPackets();
+                context.runOnClient(client -> {
+                    int synced=0;
+                    for (String machine:java.util.List.of("cloche","crusher","metal_press","squeezer","fermenter"))
+                        for (var r:MachineRecipe.recipes(machine,client.level))
+                            if (r.key().startsWith("farmersdelight:integration/immersiveengineering/")) synced++;
+                    var tomato=new ItemStack(BuiltInRegistries.ITEM.getOptional(
+                            Identifier.parse("farmersdelight:tomato")).orElseThrow());
+                    if (synced!=16 || !MachineEntity.accepts("fermenter",new net.minecraft.world.SimpleContainer(27),
+                            0,tomato,client.level)) throw new AssertionError("Farmer's Delight sync: "+synced);
+                    System.out.println("IE client: 16 Farmer's Delight recipes synchronized and tomato accepted");
+                });
+            }
             BlockPos start = world.getServer().computeOnServer(server -> {
                 var player = conn.getServerPlayer();
                 var level = conn.getServerLevel();

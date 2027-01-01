@@ -3,10 +3,11 @@ from pathlib import Path
 from math import hypot
 
 
-def mesh(path, textures, offset=None):
+def mesh(path, textures, offset=None, split=False):
     """Flatten textured OBJ quads into vertex buffers for the Fabric block entity renderer."""
     positions, uv, groups = [], [], {}
     mappings = {}
+    part = ''
     lines = path.read_text(encoding='utf8').splitlines()
     # Some faces in the sawmill refer to UV coordinates in later OBJ groups.
     for line in sorted(lines, key=lambda s: not s.startswith(('v ', 'vt '))):
@@ -20,6 +21,8 @@ def mesh(path, textures, offset=None):
                 if entry.startswith('map_Kd '):
                     ref = entry.split()[1]
                     mappings[name] = textures[ref[1:]] if ref.startswith('#') else ref
+        elif op == 'o' and split:
+            part = args[0]
         elif op == 'usemtl':
             texture = mappings[args[0]]
         elif op == 'v':
@@ -40,10 +43,11 @@ def mesh(path, textures, offset=None):
             faces = [(0,1,2,3)] if len(points)==4 else [(0,j,j+1,j+1) for j in range(1,len(points)-1)]
             for face in faces:
                 for j in face:
-                    groups.setdefault(texture,[]).extend((*points[j],*coords[j],*normal))
+                    groups.setdefault((texture,part),[]).extend((*points[j],*coords[j],*normal))
     if offset is None:
         offset = [-round(min(c)) for c in zip(*positions)]
-    return offset, [dict(texture=key, vertices=verts) for key,verts in groups.items()]
+    return offset, [dict(texture=key, vertices=verts, **({'part':part} if split else {}))
+                    for (key,part),verts in groups.items()]
 
 
 def model(path: Path, texture: str):

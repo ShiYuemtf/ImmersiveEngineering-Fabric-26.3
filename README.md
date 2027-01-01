@@ -1,10 +1,12 @@
 # 沉浸工程 · Fabric 26.3
 
-这是 [Immersive Engineering](https://github.com/BluSunrize/ImmersiveEngineering) 的非官方部分移植。当前版本 **1.0.0**，目标环境为 Minecraft **26.3**、Java **25**、Fabric Loader **0.20.1** 和 Fabric API **0.167.0+26.3**。无需 Forge Config API Port。
+这是 [Immersive Engineering](https://github.com/BluSunrize/ImmersiveEngineering) 的非官方部分移植。当前版本 **1.0.2**，目标环境为 Minecraft **26.3**、Java **25**、Fabric Loader **0.20.1** 和 Fabric API **0.167.0+26.3**。无需 Forge Config API Port。
 
 本仓库包含 Fabric 实现、资源转换工具、构建脚本和测试代码。上游源码与素材、成品 JAR、游戏存档、历史测试快照和依赖缓存不随仓库提供。
 
-[下载 1.0.0 构建工具包](https://github.com/ShiYuemtf/ImmersiveEngineering-Fabric-26.3/releases/tag/v1.0.0)。这是供本地构建的 ZIP，不能直接放入 `mods`。请先阅读下方构建步骤和[上游许可](https://github.com/BluSunrize/ImmersiveEngineering/blob/75a27f03e4243544243567e8d5c38d336f4f10f4/LICENSE)。
+**1.0.2 机器动画修复**：校正搅拌轴和压榨活塞；工作时钟随停机暂停，压头、托台和装配台跟随配方进度。传送带红石锁定时显示静止带面。玻璃罩内显示生长中的作物，电弧炉完工时显示浇铸效果。
+
+**1.0.1 修复农夫乐事联动**：支持 Farmer's Delight Refabricated `26.3-3.6.32+refabricated` 的 16 条园艺玻璃罩、粉碎机、发酵机、金属冲压机和压榨机配方。农夫乐事是可选模组。请用本版本源码构建，旧版 1.0.0 工具包不含这项修复。
 
 ## 玩法和存档
 
@@ -42,6 +44,18 @@ Set-Location upstream/fabric-26.3
 ```powershell
 .\gradle-e.ps1 runServer -PgameTests -Pendurance
 ```
+
+如需验证农夫乐事联动，在 `build/fd-compat` 下放入自行取得的对应版本 JAR，再分别执行服务端测试和成品客户端测试：
+
+```powershell
+.\gradle-e.ps1 runServer -PgameTests '-PfarmersDelight=build/fd-compat/FarmersDelight-26.3-3.6.32.jar'
+.\gradle-e.ps1 -PackageLocal
+python -B tools/packaged_client.py --farmers-delight build/fd-compat/FarmersDelight-26.3-3.6.32.jar
+```
+
+联动测试使用 `build/test-farmers` 和 `build/packaged-farmers`。检查服务端加载、16 条配方投料与产出、中途保存恢复以及客户端配方同步。
+
+成品动画复测：依次执行 `python -B tools/packaged_client.py --animation`，再分别加上 `detail`、`belts`、`angles` 参数。测试模组独立安装到 `build/animation`，写出逐刻画面和 `trace.csv`；各轮共用同一个测试实例，串行运行。
 
 去掉 `-Pendurance` 可运行短测。报告位于 `build/test-server/reports/gametests.xml`。旧档回归和性能对比还需要本机保留的历史快照与旧版成品；请勿在存有这些快照的工作区执行 `clean`。测试结束后重新执行生产构建再打包。
 

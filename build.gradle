@@ -75,12 +75,18 @@ if (project.hasProperty('smoke') || soak || live) {
     }
 }
 if (project.hasProperty('gameTests')) {
+    def farmersDelight = providers.gradleProperty('farmersDelight').orNull
     sourceSets.main.java.srcDir 'src/gametest/java'
     loom.runs.server {
         vmArg '-Dfabric-api.gametest'
         if (project.hasProperty('endurance')) vmArg '-Die.endurance=true'
         vmArg '-Dfabric-api.gametest.report-file=reports/gametests.xml'
-        runDir 'build/test-server'
+        if (farmersDelight) {
+            if (!file(farmersDelight).isFile()) throw new GradleException("Missing Farmer's Delight: $farmersDelight")
+            vmArg "-Dfabric.addMods=${file(farmersDelight).absolutePath}"
+            vmArg '-Die.testFarmersDelight=true'
+        }
+        runDir farmersDelight ? 'build/test-farmers' : 'build/test-server'
     }
 }
 jar {

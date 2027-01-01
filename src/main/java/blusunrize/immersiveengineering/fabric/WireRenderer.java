@@ -4,6 +4,9 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.rendering.v1.BlockEntityRendererRegistry;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.item.ItemStackRenderState;
+import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
@@ -31,7 +34,8 @@ public final class WireRenderer implements ClientModInitializer, BlockEntityRend
         AABB bounds;
         int rotation;
         boolean running;
-        float time;
+        float time, phase, pour;
+        ItemStackRenderState crop;
     }
     @Override public void onInitializeClient() {
         Manual.register();
@@ -59,15 +63,31 @@ public final class WireRenderer implements ClientModInitializer, BlockEntityRend
             state.bounds = entity.name.equals("excavator") ? EXCAVATOR : MACHINE;
             state.part = entity.plan.parts()[entity.anchor];
             state.rotation = entity.rotation;
-            state.running = entity.getBlockState().getValue(BlockStateProperties.LIT);
-            state.time = (entity.getLevel().getGameTime()%24000)+delta;
         } else if (entity.name.equals("windmill") || entity.name.equals("watermill") || entity.name.equals("cloche")) {
             state.mesh = MachineMesh.get(entity.name);
             state.part = CENTER;
             state.bounds = entity.name.equals("cloche") ? CLOCHE : ROTOR;
             state.rotation = entity.getBlockState().getValue(BlockStateProperties.HORIZONTAL_FACING).get2DDataValue();
-            state.running = entity.getBlockState().getValue(BlockStateProperties.LIT);
-            state.time = (entity.getLevel().getGameTime()%24000)+delta;
+        }
+        if (state.mesh==null) return;
+        state.running = entity.getBlockState().getValue(BlockStateProperties.LIT);
+        state.time=state.phase=0;
+        state.pour=-1;
+        state.crop=null;
+        var motion=entity.motion;
+        if (motion==null) return;
+        long now=entity.getLevel().getGameTime();
+        long elapsed=state.running ? Math.max(0,now-motion.snapshot) : 0;
+        float partial=state.running ? delta : 0;
+        state.time=(motion.ticks+elapsed)%MachineMotion.PERIOD+partial;
+        if (motion.duration>0)
+            state.phase=Math.min(1,(motion.progress+elapsed+partial)/motion.duration);
+        if (motion.pourStart>=0 && now>=motion.pourStart && now-motion.pourStart<MachineMotion.POUR)
+            state.pour=(now-motion.pourStart+delta)/MachineMotion.POUR;
+        if (!motion.display.isEmpty() && state.phase>0 && state.phase<1) {
+            state.crop=new ItemStackRenderState();
+            Minecraft.getInstance().getItemModelResolver().updateForTopItem(state.crop,motion.display,
+                    ItemDisplayContext.FIXED,entity.getLevel(),null,0);
         }
     }
     @Override public void submit(State state, PoseStack stack, SubmitNodeCollector collector, CameraRenderState camera) {

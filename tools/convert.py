@@ -142,6 +142,18 @@ for machine in sorted(machines, key=lambda s: (s=='tank',s)):
     templates.append(dict(machine=machine, parts=structure(template_file)))
 write('ie/structures', templates)
 
+def molten_box(motion, texture, radius):
+    # Unit height, scaled in the renderer as the stream extends and the crucible fills.
+    x, X, z, Z = .5-radius, .5+radius, 2.5-radius, 2.5+radius
+    corners = [(x,0,z),(X,0,z),(X,0,Z),(x,0,Z),(x,1,z),(X,1,z),(X,1,Z),(x,1,Z)]
+    vertices = []
+    for face,normal in [((0,4,5,1),(0,0,-1)),((1,5,6,2),(1,0,0)),
+                        ((2,6,7,3),(0,0,1)),((3,7,4,0),(-1,0,0)),
+                        ((4,7,6,5),(0,1,0)),((3,0,1,2),(0,-1,0))]:
+        for i,uv in zip(face,[(0,1),(0,0),(1,0),(1,1)]):
+            vertices.extend((*corners[i],*uv,*normal))
+    return dict(motion=motion, texture=IE+'block/fluid/hot_metal_'+texture, vertices=vertices)
+
 moving = {
     'excavator': ['bucket_wheel.obj.ie'],
     'auto_workbench': ['auto_workbench_animated.obj.ie'],
@@ -172,10 +184,18 @@ for machine in sorted(machines):
     for group in groups:
         group['motion'] = 'base'
     for file in moving.get(machine,[]):
-        _, extra = obj.mesh(source.parent / file,{},origin)
+        _, extra = obj.mesh(source.parent / file,{},origin,split=machine in ('auto_workbench','arc_furnace'))
         for group in extra:
-            group['motion'] = file.split('.')[0]
+            part = group.pop('part',None)
+            if machine=='auto_workbench':
+                group['motion'] = 'workbench_'+part if part!='blueprint' else 'base'
+            elif machine=='arc_furnace':
+                group['motion'] = 'arc_active' if part=='active' else 'base'
+            else:
+                group['motion'] = file.split('.')[0]
         groups.extend(extra)
+    if machine=='arc_furnace':
+        groups.extend([molten_box('arc_flow','flow',.118),molten_box('arc_pool','still',.37)])
     write('ie/mesh/'+machine,dict(origin=origin,groups=groups))
 for rotor in ['windmill','watermill']:
     source = ART / 'models/block/wooden_device' / (rotor + ('.obj.ie' if rotor=='windmill' else '.obj'))
@@ -183,9 +203,9 @@ for rotor in ['windmill','watermill']:
     for group in groups:
         group['motion'] = rotor
     write('ie/mesh/'+rotor,dict(origin=origin,groups=groups))
-origin, groups = obj.mesh(ART/'models/block/metal_device/cloche.obj.ie',{},[0,0,0])
+origin, groups = obj.mesh(ART/'models/block/metal_device/cloche.obj.ie',{},[0,0,0],split=True)
 for group in groups:
-    group['motion'] = 'base'
+    group['motion'] = 'glass' if group.pop('part')=='glass' else 'base'
 write('ie/mesh/cloche',dict(origin=origin,groups=groups))
 write(A+'blockstates/multiblock_part', {'variants': {'': {'model': IE+'block/rs_engineering'}}})
 
@@ -324,8 +344,12 @@ for b, kind in blocks.items():
             source = load(ASSETS / f'models/block/connector/{name}.json')
             models[base] = obj.model(ART / source['model'][len(IE):], source['textures']['particle'])
         elif b in belts:
-            models[base] = geometry(IE + 'block/conveyor/casing_side',
-                                    [box([0, 0, 0], [16, 2, 16], 'top')], IE + 'block/conveyor/conveyor')
+            states = {'variants': {}}
+            for powered,key,texture in [('false',base,'conveyor'),('true',base+'_off','off')]:
+                models[key] = geometry(IE + 'block/conveyor/casing_side',
+                                       [box([0, 0, 0], [16, 2, 16], 'top')], IE + 'block/conveyor/'+texture)
+                for facing,variant in horizontal(key)['variants'].items():
+                    states['variants'][f'{facing},powered={powered}'] = variant
         elif b in ('windmill', 'watermill'):
             parts = [box([6, 6, 0], [10, 10, 16]), box([1, 7, 6], [15, 9, 10]), box([7, 1, 6], [9, 15, 10])]
             if b == 'watermill':

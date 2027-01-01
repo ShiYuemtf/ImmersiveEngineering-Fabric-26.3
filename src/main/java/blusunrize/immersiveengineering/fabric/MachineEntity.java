@@ -28,6 +28,7 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
     private static final int[] ALL = java.util.stream.IntStream.range(0,27).toArray();
     final String name;
     final Assembly plan;
+    final MachineMotion motion;
     private boolean paused;
     private boolean invalidStructure;
     private BlockPos dismantleDrop;
@@ -51,6 +52,7 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
         return false;
     }
     int anchor = -1, rotation, energy, progress, fuel, amount, recipe = -1;
+    String externalRecipe;
     String fluid = "";
     final Map<BlockPos, String> wires;
     private Map<BlockPos, String> linkSnapshot;
@@ -89,6 +91,7 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
     MachineEntity(BlockPos pos, BlockState state) {
         super(MACHINE, pos, state);
         name = ((MachineBlock)state.getBlock()).name;
+        motion = MachineMotion.forDevice(name);
         plan = Assembly.BY_NAME.get(name);
         wires = name.startsWith("connector_") ? new LinkedHashMap<>() : Collections.emptyMap();
     }
@@ -110,9 +113,9 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
     }
     @Override public boolean canPlaceItem(int slot, ItemStack stack) {
         if (name.endsWith("crate")) return true;
-        return accepts(name, this, slot, stack);
+        return accepts(name, this, slot, stack, level);
     }
-    static boolean accepts(String name, Container inventory, int slot, ItemStack stack) {
+    static boolean accepts(String name, Container inventory, int slot, ItemStack stack, net.minecraft.world.level.Level world) {
         if (stack.isEmpty() || slot<0 || slot>=12) return false;
         if (name.equals("assembler")) return slot<9;
         if (name.equals("silo")) {
@@ -126,7 +129,7 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
             var output = inventory.getItem(18);
             return output.isEmpty() || ItemStack.isSameItemSameComponents(stack,output);
         }
-        var recipes = Processing.forDevice(name);
+        var recipes = MachineRecipe.recipes(name,world);
         return switch (slot) {
             case 9 -> (name.endsWith("blast_furnace") || name.equals("alloy_smelter")) && fuelTime(name,stack.getItem())>0;
             case 10 -> (name.endsWith("workbench") && stack.getItem()==item("blueprint")) ||
@@ -326,7 +329,10 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
                     return;
                 }
             }
-            if (paused) return;
+            if (paused) {
+                finishTick(false);
+                return;
+            }
             if (!level.hasNeighborSignal(worldPosition)) {
                 if (name.equals("diesel_generator")) {
                     boolean space=energy<=ENERGY_CAPACITY-4096;
@@ -351,8 +357,14 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
         }
         Grid.tick(this);
         if (name.equals("electric_lantern") && energy>0) { active=true; energy--; setChanged(); }
+        finishTick(active);
+    }
+    private void finishTick(boolean active) {
+        boolean refresh = motion!=null && motion.advance(this,active);
         if (getBlockState().getValue(LIT) != active)
             level.setBlockAndUpdate(worldPosition, getBlockState().setValue(LIT, active));
+        else if (refresh)
+            level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
     }
     void sync() {
         linkSnapshot=null;
@@ -388,6 +400,7 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
         tag.putInt("anchor",anchor);
         tag.putLong("assemblyId",assemblyId);
         tag.putInt("rotation",rotation);
+        if (motion!=null && level!=null) motion.writeSnapshot(tag,this);
         int i = 0;
         for (var entry : wires.entrySet()) {
             tag.putLong("end"+i, entry.getKey().asLong());
@@ -406,8 +419,10 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
         out.putInt("energy", energy);
         out.putInt("fuel", fuel);
         out.putInt("progress", progress);
+        if (motion!=null) motion.save(out);
         out.putInt("recipe", recipe);
         if (recipe>=0 && recipe<Processing.RECIPES.length) out.putString("recipeKey",Processing.RECIPES[recipe].key());
+        else if (externalRecipe!=null) out.putString("recipeKey",externalRecipe);
         out.putInt("batch",batch);
         if (progress>0 && cycleTicks>0) out.putInt("cycleTicks",cycleTicks);
         out.putInt("amount", amount);
@@ -437,6 +452,11 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
         invalidStructure=plan!=null && (anchor<0 || anchor>=plan.parts().length ||
                 !plan.parts()[anchor].name().equals(id(plan.trigger()).toString()));
         rotation = in.getIntOr("rotation", 0) & 3;
+        if (motion!=null && in.getLong("motionTime").isPresent()) {
+            // An animation packet contains neither inventory nor a recipe to validate.
+            motion.readSnapshot(in);
+            return;
+        }
         paused = plan != null;
         remoteChunks=null;
         nextCheck=0;
@@ -448,17 +468,23 @@ final class MachineEntity extends BaseContainerBlockEntity implements WorldlyCon
         recipe = in.getIntOr("recipe", -1);
         String key=in.getStringOr("recipeKey","");
         if (!key.isEmpty()) recipe=Processing.BY_KEY.getOrDefault(key,-1);
-        if (recipe<0 || recipe>=Processing.RECIPES.length || !Processing.forDevice(name).contains(Processing.RECIPES[recipe])) {
+        // A block entity may not have a level during load. Resolve data-pack keys on the first processing tick.
+        externalRecipe=key.contains(":") && MachineRecipe.supports(name) ? key : null;
+        if (externalRecipe==null && (recipe<0 || recipe>=Processing.RECIPES.length || !Processing.forDevice(name).contains(Processing.RECIPES[recipe]))) {
             recipe=-1;
             progress=name.equals("excavator") ? Math.min(progress,44) : 0;
         }
         batch = progress>0 ? Math.clamp(in.getIntOr("batch",0),0,16) : 0;
         cycleTicks=0;
-        if (progress>0 && recipe>=0) {
+        if (progress>0 && externalRecipe!=null) {
+            cycleTicks=Math.clamp(in.getIntOr("cycleTicks",1),1,1_000_000_000);
+            progress=Math.min(progress,cycleTicks-1);
+        } else if (progress>0 && recipe>=0) {
             var r=Processing.RECIPES[recipe];
             cycleTicks=Math.clamp(in.getIntOr("cycleTicks",r.duration(name)),1,Math.max(20,r.time()*100));
             progress=Math.min(progress,cycleTicks-1);
         }
+        if (motion!=null) motion.load(in,progress);
         amount = Math.clamp(in.getIntOr("amount", 0),0,capacity());
         fluid = in.getStringOr("fluid", "");
         if (amount==0 || bucketItem(fluid)==null) { amount=0; fluid=""; }

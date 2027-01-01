@@ -84,6 +84,7 @@ public final class ImmersiveEngineering implements ModInitializer {
                 props.cookingFuel(ResourceKey.create(Registries.CONTEXT_INT_PROVIDER, id(n)));
             ITEMS.put(n, Registry.register(BuiltInRegistries.ITEM, key, makeItem(n, props)));
         }
+        MachineRecipe.register();
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, id("main"), FabricCreativeModeTab.builder()
                 .title(Component.translatable("itemGroup.immersiveengineering"))
                 .icon(() -> new ItemStack(item("hammer")))

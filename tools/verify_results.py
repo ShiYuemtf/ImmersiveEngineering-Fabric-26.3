@@ -28,9 +28,18 @@ with ZipFile(mod) as current, ZipFile(old/'dist/mods'/f'ImmersiveEngineering-Fab
     def data_files(jar):
         return {p for p in jar.namelist() if p.startswith(('data/','ie/','assets/'))}
     game_files = data_files(current)
-    assert game_files==data_files(prior)
-    for path in game_files:
+    belts = ['conveyor_'+t for t in ('basic','dropper','redstone','vertical')]
+    extra = {f'assets/immersiveengineering/models/block/{b}_off.json' for b in belts}
+    updated = {f'assets/immersiveengineering/blockstates/{b}.json' for b in belts}
+    updated.update('ie/mesh/'+n+'.json' for n in ('arc_furnace','auto_workbench','cloche'))
+    assert game_files==data_files(prior)|extra
+    for path in game_files-extra-updated:
         assert current.read(path)==prior.read(path),path
+    for b in belts:
+        states=json.loads(current.read(f'assets/immersiveengineering/blockstates/{b}.json'))['variants']
+        for facing in ('north','east','south','west'):
+            for power,suffix in [('true','_off'),('false','')]:
+                assert states[f'facing={facing},powered={power}']['model']=='immersiveengineering:block/'+b+suffix
     # MachineMesh transforms one normal per quad. Reject assets that require smooth shading.
     meshes = [p for p in game_files if p.startswith('ie/mesh/') and p.endswith('.json')]
     quads = 0
@@ -118,7 +127,7 @@ for marker in ('IE mining PASS checked=38400 depleted=true','IE structure matrix
 report = build/'test-server/reports/gametests.xml'
 suite = xml.parse(report)
 cases = suite.findall('.//testcase')
-assert not suite.findall('.//failure') and not suite.findall('.//error') and len(cases)>=35
+assert not suite.findall('.//failure') and not suite.findall('.//error') and len(cases)>=36
 assert f'All {len(cases)} required tests passed' in logs['long']
 assert logs['packaged'].count('IE client:')>=2
 assert 'IE client: remote excavator shell menu and removal verified' in logs['packaged']
@@ -135,7 +144,8 @@ assert len(set(p.name.split('_ie-')[-1] for p in screens))==12
 for p in screens:
     copy2(p,dist/'screenshots')
 with (dist/'verification.txt').open('w',encoding='utf8') as f:
-    print('Current version:',version,'|',len(game_files),'game data and asset entries identical to',previous,file=f)
+    print('Current version:',version,'|',len(game_files-extra-updated),'game data and asset entries identical to',previous,
+          '|',len(extra|updated),'animation resource changes',file=f)
     print('Mesh check:',len(meshes),'models;',quads,'quads with shared face normals.',file=f)
     print('Previous common TOML: 4 files byte-identical; dedicated server config matches all 23 settings.',file=f)
     print('Current launches: Fabric API + IE; no Forge Config API Port or NightConfig loaded.',file=f)

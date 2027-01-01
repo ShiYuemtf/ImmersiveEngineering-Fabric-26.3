@@ -29,7 +29,7 @@ record Processing(String key, String machine, Part[] inputs, Part[] liquids, Par
         MACHINES.values().forEach(list -> list.sort(Comparator.comparingInt(
                 (Processing r) -> r.inputs.length + r.liquids.length).reversed()));
     }
-    int index() { return IDS.get(this); }
+    int index() { return IDS.getOrDefault(this,-1); }
     static List<Processing> forDevice(String name) {
         return MACHINES.getOrDefault(switch (name) {
             case "advanced_blast_furnace" -> "blast_furnace";
@@ -104,9 +104,10 @@ record Processing(String key, String machine, Part[] inputs, Part[] liquids, Par
     }
 
     private static boolean reset(MachineEntity m) {
-        if (m.progress!=0 || m.recipe!=-1 || m.batch!=0) {
+        if (m.progress!=0 || m.recipe!=-1 || m.batch!=0 || m.externalRecipe!=null) {
             m.progress=m.batch=m.cycleTicks=0;
             m.recipe=-1;
+            m.externalRecipe=null;
             m.setChanged();
         }
         return false;
@@ -119,7 +120,7 @@ record Processing(String key, String machine, Part[] inputs, Part[] liquids, Par
         if (m.inputs.isEmpty() && !hasItems(m)) {
             return reset(m);
         }
-        List<Processing> candidates = forDevice(m.name);
+        List<Processing> candidates = MachineRecipe.recipes(m.name,m.getLevel());
         if (m.name.endsWith("workbench")) {
             var selected = m.selectedPlan();
             if (selected == null) return reset(m);
@@ -127,7 +128,9 @@ record Processing(String key, String machine, Part[] inputs, Part[] liquids, Par
         }
         int[] used = new int[9];
         Processing running = m.progress>0 && m.recipe>=0 && m.recipe<RECIPES.length ? RECIPES[m.recipe] : null;
-        if (running!=null && !candidates.contains(running)) running=null;
+        if (m.progress>0 && m.externalRecipe!=null) {
+            for (Processing r:candidates) if (r.key.equals(m.externalRecipe)) { running=r; break; }
+        } else if (running!=null && !candidates.contains(running)) running=null;
         for (int n=running==null ? 0 : -1; n<candidates.size(); n++) {
             Processing r = n<0 ? running : candidates.get(n);
             if (n>=0 && r==running) continue;
@@ -135,7 +138,14 @@ record Processing(String key, String machine, Part[] inputs, Part[] liquids, Par
             int batches = r.take(m, used);
             if (batches == 0 || r.amount>0 && !m.canFill(r.fluid, batches*r.amount)) continue;
             int id = r.index();
-            if (m.recipe != id) { m.recipe = id; m.progress = 0; m.setChanged(); }
+            String external = id<0 ? r.key : null;
+            if (m.recipe != id || !Objects.equals(m.externalRecipe,external)) {
+                m.recipe = id;
+                m.externalRecipe = external;
+                m.progress = 0;
+                m.cycleTicks = 0;
+                m.setChanged();
+            }
             int total = m.progress>0 && m.cycleTicks>0 ? m.cycleTicks : r.duration(m.name);
             int progress = Math.min(m.progress, total-1);
             int energy = m.name.equals("auto_workbench") ? 256 : r.energy;
@@ -152,6 +162,7 @@ record Processing(String key, String machine, Part[] inputs, Part[] liquids, Par
             m.cycleTicks=total;
             m.batch = batches;
             m.progress = progress+1;
+            if (m.name.equals("cloche") && r.results.length>0) m.motion.crop=r.results[0].id;
             if (finish) {
                 out = m.outputs();
                 for (Part result : r.results)

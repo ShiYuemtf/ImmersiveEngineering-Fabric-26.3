@@ -12,6 +12,7 @@ final class MachineMenu extends AbstractContainerMenu {
     final Container machine;
     final ContainerData values;
     private final BlockEntity access;
+    private final net.minecraft.world.level.Level level;
     private static final java.util.List<String> DEVICES = BLOCKS.entrySet().stream()
             .filter(e -> e.getValue() instanceof MachineBlock).map(java.util.Map.Entry::getKey).sorted().toList();
 
@@ -32,8 +33,8 @@ final class MachineMenu extends AbstractContainerMenu {
                     case 0 -> m.energy & 0xffff;
                     case 1 -> m.energy >>> 16;
                     case 2 -> m.amount & 65535;
-                    case 3 -> m.name.equals("excavator") ? m.progress*100/45 : m.recipe < 0 || m.recipe>=Processing.RECIPES.length ? 0 :
-                            Math.clamp(100L*m.progress/(m.cycleTicks>0 ? m.cycleTicks : Processing.RECIPES[m.recipe].duration(m.name)),0,100);
+                    case 3 -> m.name.equals("excavator") ? m.progress*100/45 : m.cycleTicks<=0 ? 0 :
+                            Math.clamp(100L*m.progress/m.cycleTicks,0,100);
                     case 4 -> m.inputs.values().stream().mapToInt(Integer::intValue).sum();
                     case 5 -> m.selectedPlan() == null ? -1 : m.selectedPlan().index();
                     case 6 -> m.amount >>> 16;
@@ -50,7 +51,7 @@ final class MachineMenu extends AbstractContainerMenu {
     }
     boolean enabled(int slot) {
         String name=device();
-        var recipes=Processing.forDevice(name);
+        var recipes=MachineRecipe.recipes(name,level);
         if (slot>=12) return true;
         if (slot==9) return name.endsWith("blast_furnace") || name.equals("alloy_smelter");
         if (slot==10) return name.endsWith("workbench") || recipes.stream().anyMatch(r->r.mold()!=null);
@@ -61,13 +62,14 @@ final class MachineMenu extends AbstractContainerMenu {
     private void input(int i, int x, int y) {
         addSlot(new Slot(machine,i,x,y) {
             @Override public boolean mayPlace(ItemStack stack) {
-                return MachineEntity.accepts(device(),machine,i,stack);
+                return MachineEntity.accepts(device(),machine,i,stack,level);
             }
         });
     }
     private MachineMenu(int id, Inventory player, Container machine, ContainerData values, BlockEntity access) {
         super(MENU,id);
         this.machine = machine;
+        this.level = player.player.level();
         this.values = values;
         this.access = access;
         for (int col=0;col<9;col++) input(col,14+18*(col%3),32+18*(col/3));
